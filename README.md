@@ -45,3 +45,14 @@ npm run db:seed
 npm run dev
 ```
 See `backend/README.md` and `backend/docs/API.md` for full endpoint documentation.
+
+From the project root:
+cd frontend
+npm.cmd run start
+
+
+Then open:
+http://127.0.0.1:4000
+
+
+
