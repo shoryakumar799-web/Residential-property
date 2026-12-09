@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.auth_secret
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.tsbuildinfo
+uploads/
+.DS_Store

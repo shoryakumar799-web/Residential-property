@@ -1,0 +1,646 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Role {
+  BUYER
+  SELLER
+  AGENT
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum AgencyRole {
+  OWNER
+  MANAGER
+  AGENT
+}
+
+enum PropertyCategory {
+  APARTMENT
+  FLAT
+  HOUSE
+  VILLA
+  PENTHOUSE
+  DUPLEX
+  RESIDENTIAL_PLOT
+}
+
+enum Furnishing {
+  UNFURNISHED
+  SEMI_FURNISHED
+  FURNISHED
+}
+
+enum OwnershipType {
+  FREEHOLD
+  LEASEHOLD
+  POWER_OF_ATTORNEY
+  CO_OPERATIVE_SOCIETY
+}
+
+enum ListingStatus {
+  DRAFT
+  PENDING_REVIEW
+  PUBLISHED
+  REJECTED
+  SOLD
+  ARCHIVED
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  IN_REVIEW
+  VERIFIED
+  REJECTED
+}
+
+enum DocumentType {
+  SALE_DEED
+  TITLE_DEED
+  ENCUMBRANCE_CERTIFICATE
+  RERA_CERTIFICATE
+  PROPERTY_TAX_RECEIPT
+  OCCUPANCY_CERTIFICATE
+  OWNER_ID_PROOF
+  OTHER
+}
+
+enum ReviewState {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum InquiryStatus {
+  NEW
+  CONTACTED
+  VISIT_SCHEDULED
+  NEGOTIATING
+  CLOSED_WON
+  CLOSED_LOST
+}
+
+enum VisitStatus {
+  REQUESTED
+  CONFIRMED
+  DECLINED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+}
+
+enum PaymentStatus {
+  CREATED
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum SubscriptionStatus {
+  PENDING
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum UserVerificationType {
+  IDENTITY
+  AGENT_LICENSE
+  BUSINESS
+}
+
+enum ReportReason {
+  FRAUD
+  DUPLICATE
+  WRONG_INFO
+  ALREADY_SOLD
+  INAPPROPRIATE
+  SPAM
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+enum ReviewVisibility {
+  PUBLISHED
+  HIDDEN
+}
+
+enum TokenType {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+enum NotificationType {
+  INQUIRY_RECEIVED
+  INQUIRY_UPDATED
+  VISIT_REQUESTED
+  VISIT_UPDATED
+  MESSAGE_RECEIVED
+  LISTING_APPROVED
+  LISTING_REJECTED
+  DOCUMENT_REVIEWED
+  VERIFICATION_REVIEWED
+  PAYMENT_SUCCEEDED
+  PROMOTION_EXPIRED
+  REPORT_RESOLVED
+  SYSTEM
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id                  String     @id @default(uuid())
+  email               String     @unique // always stored lower-case
+  passwordHash        String
+  name                String
+  phone               String?    @unique
+  role                Role       @default(BUYER)
+  status              UserStatus @default(ACTIVE)
+  emailVerifiedAt     DateTime?
+  phoneVerifiedAt     DateTime?
+  identityVerified    Boolean    @default(false)
+  tokenVersion        Int        @default(0) // bump to invalidate every issued access token
+  failedLoginAttempts Int        @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  agencyId            String?
+  agencyRole          AgencyRole?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  agency             Agency?               @relation("AgencyMembers", fields: [agencyId], references: [id])
+  ownedProperties    Property[]            @relation("PropertyOwner")
+  assignedProperties Property[]            @relation("PropertyAssignee")
+  favorites          Favorite[]
+  inquiries          Inquiry[]             @relation("InquiryBuyer")
+  assignedInquiries  Inquiry[]             @relation("InquiryAssignee")
+  visits             PropertyVisit[]
+  buyerConversations Conversation[]        @relation("ConvBuyer")
+  sellerConversations Conversation[]       @relation("ConvSeller")
+  messages           Message[]
+  subscriptions      ListingSubscription[]
+  payments           Payment[]
+  verifications      UserVerification[]
+  reviews            Review[]
+  reportsFiled       Report[]              @relation("ReportReporter")
+  reportsAgainst     Report[]              @relation("ReportTarget")
+  notifications      Notification[]
+  refreshTokens      RefreshToken[]
+  oneTimeTokens      OneTimeToken[]
+
+  @@index([role, status])
+  @@index([agencyId])
+  @@index([createdAt])
+}
+
+model RefreshToken {
+  id          String    @id @default(uuid())
+  userId      String
+  tokenHash   String    @unique // sha256 of the opaque token; the raw token is never stored
+  familyId    String // rotation family; reuse of a revoked token revokes the whole family
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  userAgent   String?
+  ip          String?
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model OneTimeToken {
+  id        String    @id @default(uuid())
+  userId    String
+  type      TokenType
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([expiresAt])
+}
+
+model UserVerification {
+  id             String               @id @default(uuid())
+  userId         String
+  type           UserVerificationType
+  status         ReviewState          @default(PENDING)
+  storageKey     String
+  fileName       String
+  mimeType       String
+  documentLast4  String? // never store full government ID numbers
+  reviewedById   String?
+  reviewedAt     DateTime?
+  reviewNote     String?
+  createdAt      DateTime             @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, type])
+  @@index([status, createdAt])
+}
+
+model Agency {
+  id              String   @id @default(uuid())
+  name            String
+  description     String?
+  ownerId         String   @unique
+  reraAgentNumber String?
+  email           String?
+  phone           String?
+  website         String?
+  logoUrl         String?
+  city            String?
+  state           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  members    User[]     @relation("AgencyMembers")
+  properties Property[]
+}
+
+// ───────────────────────────── Catalogue ─────────────────────────────
+
+model Property {
+  id              String           @id @default(uuid())
+  ownerId         String
+  agencyId        String?
+  assignedAgentId String?
+
+  title           String           @db.VarChar(200)
+  description     String           @db.Text
+  category        PropertyCategory
+  price           Decimal          @db.Decimal(14, 2) // INR sale price
+  bedrooms        Int?
+  bathrooms       Int?
+  carpetArea      Decimal?         @db.Decimal(12, 2) // sq ft
+  builtUpArea     Decimal?         @db.Decimal(12, 2) // sq ft
+  plotArea        Decimal?         @db.Decimal(12, 2) // sq ft
+  furnishing      Furnishing?
+  constructionAgeYears Int?
+  floorNumber     Int?
+  totalFloors     Int?
+  coveredParking  Int              @default(0)
+  openParking     Int              @default(0)
+
+  addressLine1    String
+  addressLine2    String?
+  locality        String?
+  city            String
+  state           String
+  pinCode         String           @db.VarChar(6)
+  latitude        Float?
+  longitude       Float?
+
+  ownershipType   OwnershipType?
+  ownershipNotes  String?
+  reraApplicable  Boolean          @default(false)
+  reraNumber      String?
+  reraValidUntil  DateTime?
+
+  status             ListingStatus      @default(DRAFT)
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  rejectionReason    String?
+  submittedAt        DateTime?
+  publishedAt        DateTime?
+  reviewedById       String?
+  reviewedAt         DateTime?
+  soldAt             DateTime?
+  archivedAt         DateTime?
+  featuredUntil      DateTime? // set ONLY by confirmed payments
+  viewCount          Int                @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner         User                  @relation("PropertyOwner", fields: [ownerId], references: [id])
+  assignedAgent User?                 @relation("PropertyAssignee", fields: [assignedAgentId], references: [id])
+  agency        Agency?               @relation(fields: [agencyId], references: [id])
+  images        PropertyImage[]
+  documents     PropertyDocument[]
+  amenities     PropertyAmenity[]
+  favorites     Favorite[]
+  inquiries     Inquiry[]
+  visits        PropertyVisit[]
+  conversations Conversation[]
+  reviews       Review[]
+  reports       Report[]
+  subscriptions ListingSubscription[]
+  payments      Payment[]
+
+  @@index([status, city, category, price])
+  @@index([status, publishedAt])
+  @@index([status, featuredUntil])
+  @@index([status, verificationStatus])
+  @@index([status, pinCode])
+  @@index([status, latitude, longitude])
+  @@index([ownerId, status])
+  @@index([agencyId, status])
+  @@index([assignedAgentId])
+}
+
+model PropertyImage {
+  id         String   @id @default(uuid())
+  propertyId String
+  storageKey String
+  url        String
+  caption    String?
+  position   Int      @default(0)
+  isPrimary  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId, position])
+}
+
+model PropertyDocument {
+  id           String       @id @default(uuid())
+  propertyId   String
+  uploadedById String
+  type         DocumentType
+  fileName     String
+  storageKey   String
+  mimeType     String
+  sizeBytes    Int
+  status       ReviewState  @default(PENDING)
+  reviewedById String?
+  reviewedAt   DateTime?
+  reviewNote   String?
+  createdAt    DateTime     @default(now())
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId, type])
+  @@index([status, createdAt])
+}
+
+model Amenity {
+  id         String            @id @default(uuid())
+  name       String            @unique
+  slug       String            @unique
+  category   String?
+  properties PropertyAmenity[]
+}
+
+model PropertyAmenity {
+  propertyId String
+  amenityId  String
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  amenity  Amenity  @relation(fields: [amenityId], references: [id])
+
+  @@id([propertyId, amenityId])
+  @@index([amenityId])
+}
+
+// ───────────────────────────── Buyer engagement ─────────────────────────────
+
+model Favorite {
+  userId     String
+  propertyId String
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@id([userId, propertyId])
+  @@index([propertyId])
+  @@index([userId, createdAt])
+}
+
+model Inquiry {
+  id           String        @id @default(uuid())
+  propertyId   String
+  buyerId      String
+  assignedToId String?
+  message      String        @db.VarChar(1000)
+  contactPhone String?
+  status       InquiryStatus @default(NEW)
+  sellerNotes  String?       @db.VarChar(2000)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  property   Property        @relation(fields: [propertyId], references: [id])
+  buyer      User            @relation("InquiryBuyer", fields: [buyerId], references: [id])
+  assignedTo User?           @relation("InquiryAssignee", fields: [assignedToId], references: [id])
+  visits     PropertyVisit[]
+
+  @@index([propertyId, status])
+  @@index([buyerId, createdAt])
+  @@index([assignedToId, status])
+}
+
+model PropertyVisit {
+  id          String      @id @default(uuid())
+  propertyId  String
+  buyerId     String
+  inquiryId   String?
+  scheduledAt DateTime
+  status      VisitStatus @default(REQUESTED)
+  buyerNote   String?     @db.VarChar(500)
+  sellerNote  String?     @db.VarChar(500)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  property Property @relation(fields: [propertyId], references: [id])
+  buyer    User     @relation(fields: [buyerId], references: [id])
+  inquiry  Inquiry? @relation(fields: [inquiryId], references: [id])
+
+  @@index([propertyId, scheduledAt])
+  @@index([buyerId, scheduledAt])
+  @@index([status, scheduledAt])
+}
+
+model Conversation {
+  id            String   @id @default(uuid())
+  propertyId    String
+  buyerId       String
+  sellerId      String // property contact (assigned agent, otherwise owner) at creation time
+  lastMessageAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  property Property  @relation(fields: [propertyId], references: [id])
+  buyer    User      @relation("ConvBuyer", fields: [buyerId], references: [id])
+  seller   User      @relation("ConvSeller", fields: [sellerId], references: [id])
+  messages Message[]
+
+  @@unique([propertyId, buyerId])
+  @@index([buyerId, lastMessageAt])
+  @@index([sellerId, lastMessageAt])
+}
+
+model Message {
+  id             String    @id @default(uuid())
+  conversationId String
+  senderId       String
+  body           String    @db.VarChar(2000)
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@index([conversationId, readAt])
+}
+
+model Review {
+  id         String           @id @default(uuid())
+  propertyId String
+  authorId   String
+  rating     Int
+  comment    String?          @db.VarChar(1500)
+  status     ReviewVisibility @default(PUBLISHED)
+  createdAt  DateTime         @default(now())
+
+  property Property @relation(fields: [propertyId], references: [id])
+  author   User     @relation(fields: [authorId], references: [id])
+
+  @@unique([propertyId, authorId])
+  @@index([propertyId, status])
+}
+
+// ───────────────────────────── Monetisation ─────────────────────────────
+
+model ListingPlan {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  pricePaise  Int // the ONLY source of truth for what a promotion costs
+  durationDays Int
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subscriptions ListingSubscription[]
+  payments      Payment[]
+}
+
+model ListingSubscription {
+  id         String             @id @default(uuid())
+  userId     String
+  planId     String
+  propertyId String
+  paymentId  String             @unique
+  status     SubscriptionStatus @default(PENDING)
+  startsAt   DateTime?
+  endsAt     DateTime?
+  createdAt  DateTime           @default(now())
+
+  user     User        @relation(fields: [userId], references: [id])
+  plan     ListingPlan @relation(fields: [planId], references: [id])
+  property Property    @relation(fields: [propertyId], references: [id])
+  payment  Payment     @relation(fields: [paymentId], references: [id])
+
+  @@index([propertyId, status])
+  @@index([status, endsAt])
+  @@index([userId, createdAt])
+}
+
+model Payment {
+  id                String        @id @default(uuid())
+  userId            String
+  planId            String
+  propertyId        String
+  amount            Int // paise, copied from the plan at checkout time
+  currency          String        @default("INR")
+  status            PaymentStatus @default(CREATED)
+  provider          String
+  providerOrderId   String        @unique
+  providerPaymentId String?       @unique
+  failureReason     String?
+  paidAt            DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  user         User                 @relation(fields: [userId], references: [id])
+  plan         ListingPlan          @relation(fields: [planId], references: [id])
+  property     Property             @relation(fields: [propertyId], references: [id])
+  subscription ListingSubscription?
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([propertyId])
+}
+
+// ───────────────────────────── Moderation & ops ─────────────────────────────
+
+model Report {
+  id             String       @id @default(uuid())
+  reporterId     String
+  propertyId     String?
+  reportedUserId String?
+  reason         ReportReason
+  description    String       @db.VarChar(2000)
+  status         ReportStatus @default(OPEN)
+  resolvedById   String?
+  resolution     String?
+  resolvedAt     DateTime?
+  createdAt      DateTime     @default(now())
+
+  reporter     User      @relation("ReportReporter", fields: [reporterId], references: [id])
+  reportedUser User?     @relation("ReportTarget", fields: [reportedUserId], references: [id])
+  property     Property? @relation(fields: [propertyId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([propertyId])
+  @@index([reportedUserId])
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String? // deliberately not a FK: logs must outlive users
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+}

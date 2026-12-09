@@ -1,0 +1,20 @@
+{
+  "name": "staynest-complete",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Merged StayNest Real Estate Platform (Frontend + Lead Management SQLite Server + Enterprise PostgreSQL/Prisma Backend)",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "dev:lite-api": "npm --workspace=frontend run server",
+    "dev:backend": "npm --workspace=backend run dev",
+    "build:frontend": "npm --workspace=frontend run build",
+    "build:backend": "npm --workspace=backend run build",
+    "build": "npm run build:frontend && npm run build:backend",
+    "test:lite-api": "npm --workspace=frontend run test",
+    "test:backend": "npm --workspace=backend test"
+  }
+}
